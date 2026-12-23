@@ -6,12 +6,14 @@ from django.shortcuts import get_object_or_404
 from django.contrib.auth import get_user_model
 from django.db.models import Exists, OuterRef, Q
 from projects.models import Project
-from .models import Conversation, Message, UserBlock
+from .models import Conversation, Message, UserBlock, GroupInvitation
 from .serializers import (
     ConversationListSerializer,
     MessageSerializer,
     CreateConversationSerializer,
     SendMessageSerializer,
+    CreateGroupSerializer,
+    InviteToGroupSerializer,
 )
 
 User = get_user_model()
@@ -28,13 +30,25 @@ class ConversationListView(APIView):
             conversation=OuterRef('pk')
         ).exclude(deleted_by=request.user)
 
+        pending_invite = GroupInvitation.objects.filter(
+            conversation=OuterRef('pk'),
+            invitee=request.user,
+            status='pending',
+        )
+
         conversations = (
             Conversation.objects
-            .filter(participants=request.user)
+            .annotate(
+                has_messages=Exists(has_visible_messages),
+                has_pending_invite=Exists(pending_invite),
+            )
+            .filter(
+                (Q(participants=request.user) & (Q(has_messages=True) | Q(is_group=True))) |
+                Q(has_pending_invite=True)
+            )
             .exclude(hidden_by=request.user)
-            .annotate(has_messages=Exists(has_visible_messages))
-            .filter(has_messages=True)
-            .prefetch_related('participants', 'messages', 'project')
+            .prefetch_related('participants', 'messages', 'project', 'invitations')
+            .distinct()
             .order_by('-updated_at')
         )
         serializer = ConversationListSerializer(conversations, many=True, context={'request': request})
@@ -258,4 +272,94 @@ class BlockUserView(APIView):
         target = get_object_or_404(User, id=user_id)
         UserBlock.objects.filter(blocker=request.user, blocked=target).delete()
         return Response({"status": "unblocked", "user_id": target.id}, status=status.HTTP_200_OK)
-   
+
+class GroupCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = CreateGroupSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        group = Conversation.objects.create(
+            is_group=True,
+            title=serializer.validated_data['title'],
+            max_members=serializer.validated_data.get('max_members', 5000),
+            avatar=serializer.validated_data.get('avatar'),
+            creator=request.user,
+        )
+        group.participants.add(request.user)
+        data = ConversationListSerializer(group, context={'request': request}).data
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class GroupInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, conversation_id):
+        group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        serializer = InviteToGroupSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        username = serializer.validated_data['username']
+        invitee = User.objects.filter(username__iexact=username, is_active=True).first()
+        if not invitee:
+            return Response({"detail": "کاربری با این یوزرنیم پیدا نشد."}, status=status.HTTP_404_NOT_FOUND)
+
+        if group.participants.filter(id=invitee.id).exists():
+            return Response({"detail": "این کاربر هم‌اکنون عضو گروه است."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if group.participants.count() >= group.max_members:
+            return Response({"detail": "ظرفیت گروه تکمیل است."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if GroupInvitation.objects.filter(conversation=group, invitee=invitee, status='pending').exists():
+            return Response({"detail": "برای این کاربر قبلاً دعوت‌نامه ارسال شده است."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # اگر قبلاً گروه را رد کرده یا مخفی کرده بود، از hidden_by خارج شود تا دوباره گروه را ببیند
+        group.hidden_by.remove(invitee)
+
+        inv = GroupInvitation.objects.create(
+            conversation=group,
+            inviter=request.user,
+            invitee=invitee,
+            status='pending',
+        )
+        return Response({"status": "invited", "invitation_id": inv.id, "username": invitee.username}, status=status.HTTP_201_CREATED)
+
+
+class GroupInvitationRespondView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, invitation_id):
+        inv = get_object_or_404(GroupInvitation, id=invitation_id, invitee=request.user, status='pending')
+        action = request.data.get('action')  # 'accept' or 'decline'
+
+        group = inv.conversation
+        if action == 'accept':
+            if group.participants.count() >= group.max_members:
+                return Response({"detail": "ظرفیت گروه تکمیل است."}, status=status.HTTP_400_BAD_REQUEST)
+            inv.status = 'accepted'
+            inv.save()
+            group.participants.add(request.user)
+            group.hidden_by.remove(request.user)
+            data = ConversationListSerializer(group, context={'request': request}).data
+            return Response({"status": "accepted", "conversation": data}, status=status.HTTP_200_OK)
+
+        elif action == 'decline':
+            inv.status = 'declined'
+            inv.save()
+            group.hidden_by.add(request.user)
+            return Response({"status": "declined", "conversation_id": group.id}, status=status.HTTP_200_OK)
+
+        return Response({"detail": "عملیات نامعتبر است (accept یا decline)."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class GroupLeaveView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, conversation_id):
+        group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        group.participants.remove(request.user)
+        group.hidden_by.add(request.user)
+        return Response({"status": "left", "conversation_id": group.id}, status=status.HTTP_200_OK)   

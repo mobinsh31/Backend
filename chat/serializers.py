@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from projects.models import Project
-from .models import Conversation, Message, UserBlock
+from .models import Conversation, Message, UserBlock, GroupInvitation
 
 User = get_user_model()
 
@@ -73,10 +73,26 @@ class ConversationListSerializer(serializers.ModelSerializer):
     is_blocked_by_me = serializers.SerializerMethodField()
     has_blocked_me = serializers.SerializerMethodField()
 
+    # Group fields
+    avatar_url = serializers.SerializerMethodField()
+    member_count = serializers.SerializerMethodField()
+    members = serializers.SerializerMethodField()
+    my_invitation = serializers.SerializerMethodField()
+    is_member = serializers.SerializerMethodField()
+
     class Meta:
         model = Conversation
         fields = [
             'id',
+            'is_group',
+            'title',
+            'avatar_url',
+            'creator',
+            'max_members',
+            'member_count',
+            'members',
+            'is_member',
+            'my_invitation',
             'other_participant',
             'project',
             'last_message',
@@ -87,7 +103,45 @@ class ConversationListSerializer(serializers.ModelSerializer):
             'created_at',
         ]
 
+    def get_avatar_url(self, obj):
+        if obj.avatar:
+            request = self.context.get('request')
+            return request.build_absolute_uri(obj.avatar.url) if request else obj.avatar.url
+        return None
+
+    def get_member_count(self, obj):
+        if not obj.is_group:
+            return obj.participants.count()
+        return obj.participants.count()
+
+    def get_members(self, obj):
+        if not obj.is_group:
+            return []
+        return ParticipantSerializer(obj.participants.all(), many=True, context=self.context).data
+
+    def get_is_member(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return obj.participants.filter(id=request.user.id).exists()
+
+    def get_my_invitation(self, obj):
+        request = self.context.get('request')
+        if not obj.is_group or not request or not request.user.is_authenticated:
+            return None
+        inv = obj.invitations.filter(invitee=request.user, status='pending').first()
+        if not inv:
+            return None
+        return {
+            'id': inv.id,
+            'status': inv.status,
+            'inviter': ParticipantSerializer(inv.inviter, context=self.context).data,
+            'created_at': inv.created_at,
+        }
+
     def get_is_blocked_by_me(self, obj):
+        if obj.is_group:
+            return False
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
             return False
@@ -97,6 +151,8 @@ class ConversationListSerializer(serializers.ModelSerializer):
         return UserBlock.objects.filter(blocker=request.user, blocked=other).exists()
 
     def get_has_blocked_me(self, obj):
+        if obj.is_group:
+            return False
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
             return False
@@ -106,6 +162,8 @@ class ConversationListSerializer(serializers.ModelSerializer):
         return UserBlock.objects.filter(blocker=other, blocked=request.user).exists()
 
     def get_other_participant(self, obj):
+        if obj.is_group:
+            return None
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
             return None
@@ -114,24 +172,6 @@ class ConversationListSerializer(serializers.ModelSerializer):
             return ParticipantSerializer(other, context=self.context).data
         current = obj.participants.filter(id=request.user.id).first()
         return ParticipantSerializer(current, context=self.context).data if current else None
-
-    def get_last_message(self, obj):
-        last = obj.messages.order_by('-created_at').first()
-        if last:
-            return {
-                'id': last.id,
-                'content': last.content,
-                'sender_id': last.sender_id,
-                'created_at': last.created_at,
-                'is_read': last.is_read,
-            }
-        return None
-
-    def get_unread_count(self, obj):
-        request = self.context.get('request')
-        if not request or not request.user.is_authenticated:
-            return 0
-        return obj.messages.filter(is_read=False).exclude(sender=request.user).count()
 
     def get_last_message(self, obj):
         request = self.context.get('request')
@@ -161,9 +201,32 @@ class ConversationListSerializer(serializers.ModelSerializer):
             .count()
         )
 
+
+class CreateGroupSerializer(serializers.Serializer):
+    title = serializers.CharField(required=True, max_length=120)
+    max_members = serializers.IntegerField(required=False, min_value=2, max_value=5000, default=5000)
+    avatar = serializers.ImageField(required=False, allow_null=True)
+
+    def validate_title(self, value):
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("نام گروه نمی‌تواند خالی باشد.")
+        return clean
+
+    def validate_avatar(self, value):
+        if value and value.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError("حداکثر حجم عکس گروه ۵ مگابایت است.")
+        return value
+
+
+class InviteToGroupSerializer(serializers.Serializer):
+    username = serializers.CharField(required=True, max_length=150)
+
+    def validate_username(self, value):
+        return value.strip()
+
+
 class CreateConversationSerializer(serializers.Serializer):
-    # The frontend only sees public UUIDs (profile.public_id, project.public_id),
-    # so each side can be given either as a numeric id or as a public_id.
     recipient_id = serializers.IntegerField(required=False)
     recipient_public_id = serializers.UUIDField(required=False)
     project_id = serializers.IntegerField(required=False, allow_null=True)

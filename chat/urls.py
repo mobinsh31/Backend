@@ -9,4 +9,8 @@ urlpatterns = [
     path("conversations/<int:conversation_id>/read/", views.MarkMessagesReadView.as_view(), name="chat-mark-read"),
     path("unread-count/", views.TotalUnreadCountView.as_view(), name="chat-unread-count"),
     path("users/<int:user_id>/block/", views.BlockUserView.as_view(), name="chat-block-user"),
+    path("groups/", views.GroupCreateView.as_view(), name="chat-group-create"),
+    path("groups/<int:conversation_id>/invite/", views.GroupInviteView.as_view(), name="chat-group-invite"),
+    path("groups/<int:conversation_id>/leave/", views.GroupLeaveView.as_view(), name="chat-group-leave"),
+    path("groups/invitations/<int:invitation_id>/respond/", views.GroupInvitationRespondView.as_view(), name="chat-group-invitation-respond"),
 ]

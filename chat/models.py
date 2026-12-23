@@ -4,7 +4,7 @@ from django.conf import settings
 
 class Conversation(models.Model):
     """
-    Direct negotiation thread between participants, optionally linked to a project.
+    Direct negotiation thread OR group chat (up to 5000 members).
     """
     participants = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
@@ -25,6 +25,26 @@ class Conversation(models.Model):
         related_name='hidden_conversations',
         verbose_name="Hidden By Users",
     )
+
+    # --- Group Chat Fields ---
+    is_group = models.BooleanField(default=False, verbose_name="Is Group")
+    title = models.CharField(max_length=120, blank=True, default="", verbose_name="Group Title")
+    avatar = models.ImageField(
+        upload_to='group_avatars/',
+        null=True,
+        blank=True,
+        verbose_name="Group Avatar",
+    )
+    creator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_groups',
+        verbose_name="Group Creator",
+    )
+    max_members = models.PositiveIntegerField(default=5000, verbose_name="Max Members")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -34,16 +54,47 @@ class Conversation(models.Model):
         verbose_name_plural = "Conversations"
 
     def __str__(self):
+        if self.is_group:
+            return f"Group: {self.title or self.id}"
         user_names = ", ".join(self.participants.values_list('username', flat=True))
         if self.project:
             return f"Negotiation: {self.project.title} ({user_names})"
         return f"Chat: {user_names}"
 
 
+class GroupInvitation(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('accepted', 'Accepted'),
+        ('declined', 'Declined'),
+    ]
+
+    conversation = models.ForeignKey(
+        Conversation,
+        on_delete=models.CASCADE,
+        related_name='invitations',
+    )
+    inviter = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='sent_group_invitations',
+    )
+    invitee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='received_group_invitations',
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.inviter.username} -> {self.invitee.username} ({self.conversation.title}) [{self.status}]"
+
+
 class Message(models.Model):
-    """
-    Message inside a conversation thread.
-    """
     conversation = models.ForeignKey(
         Conversation,
         on_delete=models.CASCADE,
@@ -74,6 +125,7 @@ class Message(models.Model):
     def __str__(self):
         return f"{self.sender.username}: {self.content[:30]}"
 
+
 class UserBlock(models.Model):
     blocker = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -96,4 +148,4 @@ class UserBlock(models.Model):
 
     def __str__(self):
         return f"{self.blocker.username} blocked {self.blocked.username}"
-
+    
