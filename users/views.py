@@ -716,3 +716,33 @@ class PasswordChangeView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+class DeleteAccountView(APIView):
+    """
+    Permanently delete the authenticated user's account.
+    Projects created by the user and their skillswap entries are deleted (CASCADE).
+    In other users' projects, chats, and groups they remain as 'کاربر حذف شده'.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request):
+        user = request.user
+
+        # پاک کردن فایل آواتار از دیسک در صورت وجود
+        profile = getattr(user, "profile", None)
+        if profile and profile.avatar:
+            profile.avatar.delete(save=False)
+
+        # ابطال توکن‌ها
+        try:
+            revoke_all_tokens(user)
+        except Exception:
+            pass
+
+        # حذف کامل کاربر از دیتابیس
+        user.delete()
+
+        return Response(
+            {"message": "حساب کاربری شما با موفقیت حذف شد."},
+            status=status.HTTP_204_NO_CONTENT,
+        )

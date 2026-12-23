@@ -90,12 +90,16 @@ class GroupInvitation(models.Model):
     )
     inviter = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='sent_group_invitations',
     )
     invitee = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='received_group_invitations',
     )
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending')
@@ -105,7 +109,9 @@ class GroupInvitation(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f"{self.inviter.username} -> {self.invitee.username} ({self.conversation.title}) [{self.status}]"
+        inviter_name = self.inviter.username if self.inviter else "کاربر حذف شده"
+        invitee_name = self.invitee.username if self.invitee else "کاربر حذف شده"
+        return f"{inviter_name} -> {invitee_name} ({self.conversation.title}) [{self.status}]"
 
 
 class Message(models.Model):
@@ -117,7 +123,9 @@ class Message(models.Model):
     )
     sender = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='sent_messages',
         verbose_name="Sender",
     )
@@ -161,5 +169,6 @@ class UserBlock(models.Model):
         verbose_name_plural = "User Blocks"
 
     def __str__(self):
-        return f"{self.blocker.username} blocked {self.blocked.username}"
+        sender_name = self.sender.username if self.sender else "کاربر حذف شده"
+        return f"{sender_name}: {self.content[:30]}"
     

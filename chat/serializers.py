@@ -4,6 +4,14 @@ from projects.models import Project
 from .models import Conversation, Message, UserBlock, GroupInvitation
 
 User = get_user_model()
+DELETED_USER_DATA = {
+    'id': None,
+    'username': 'deleted_user',
+    'email': '',
+    'display_name': 'کاربر حذف شده',
+    'avatar_display': None,
+    'public_id': None,
+}
 
 
 class ParticipantSerializer(serializers.ModelSerializer):
@@ -50,13 +58,18 @@ class ChatProjectSerializer(serializers.ModelSerializer):
 
 
 class MessageSerializer(serializers.ModelSerializer):
-    sender = ParticipantSerializer(read_only=True)
+    sender = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
 
     class Meta:
         model = Message
         fields = ['id', 'conversation', 'sender', 'content', 'is_read', 'is_mine', 'created_at']
         read_only_fields = ['id', 'conversation', 'sender', 'is_mine', 'created_at']
+
+    def get_sender(self, obj):
+        if obj.sender is None:
+            return DELETED_USER_DATA
+        return ParticipantSerializer(obj.sender, context=self.context).data
 
     def get_is_mine(self, obj):
         request = self.context.get('request')
@@ -163,13 +176,16 @@ class ConversationListSerializer(serializers.ModelSerializer):
             return None
         inv = obj.invitations.filter(invitee=request.user, status='pending').first()
         if not inv:
-            return None
-        return {
-            'id': inv.id,
-            'status': inv.status,
-            'inviter': ParticipantSerializer(inv.inviter, context=self.context).data,
-            'created_at': inv.created_at,
-        }
+            return {
+                'id': inv.id,
+                'status': inv.status,
+                'inviter': (
+                    ParticipantSerializer(inv.inviter, context=self.context).data
+                    if inv.inviter
+                    else DELETED_USER_DATA
+                ),
+                'created_at': inv.created_at,
+            }
 
     def get_is_blocked_by_me(self, obj):
         if obj.is_group:
@@ -202,8 +218,8 @@ class ConversationListSerializer(serializers.ModelSerializer):
         other = obj.participants.exclude(id=request.user.id).first()
         if other:
             return ParticipantSerializer(other, context=self.context).data
-        current = obj.participants.filter(id=request.user.id).first()
-        return ParticipantSerializer(current, context=self.context).data if current else None
+        # اگر در چت دونفره فقط خود کاربر باقی مانده باشد یعنی طرف مقابل حذف شده است
+        return DELETED_USER_DATA
 
     def get_last_message(self, obj):
         request = self.context.get('request')

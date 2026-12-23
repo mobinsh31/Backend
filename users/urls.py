@@ -28,6 +28,7 @@ urlpatterns = [
     # Self profile management endpoints
     path("profile/", views.MyProfileView.as_view(), name="user-profile-manage"),
     path("profile/completion/", views.ProfileCompletionView.as_view(), name="user-profile-completion"),
+    path("account/delete/", views.DeleteAccountView.as_view(), name="user-delete-account"),
 
     # Public user & profile endpoints
     path("<uuid:public_id>/", views.PublicProfileDetailView.as_view(), name="user-detail"),

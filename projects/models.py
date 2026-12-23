@@ -131,7 +131,6 @@ class Project(models.Model):
     def __str__(self):
         return self.title
 
-
 class ProjectMember(models.Model):
     project = models.ForeignKey(
         Project,
@@ -141,7 +140,9 @@ class ProjectMember(models.Model):
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='project_memberships',
         verbose_name="User",
     )
@@ -151,6 +152,7 @@ class ProjectMember(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['project', 'user'],
+                condition=models.Q(user__isnull=False),
                 name='unique_project_membership',
             ),
         ]
@@ -159,4 +161,4 @@ class ProjectMember(models.Model):
         verbose_name_plural = "Project Members"
 
     def __str__(self):
-        return f"{self.user} in {self.project}"
+        return f"{self.user or 'کاربر حذف شده'} in {self.project}"

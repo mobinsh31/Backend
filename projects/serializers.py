@@ -33,6 +33,14 @@ class ProjectMemberSerializer(serializers.ModelSerializer):
         fields = ['user', 'joined_at']
 
     def get_user(self, obj):
+        if obj.user is None:
+            return {
+                'public_id': None,
+                'username': 'deleted_user',
+                'name': 'کاربر حذف شده',
+                'avatar': None,
+            }
+
         profile = getattr(obj.user, 'profile', None)
         avatar_url = None
         if profile and profile.avatar:
@@ -49,6 +57,7 @@ class ProjectMemberSerializer(serializers.ModelSerializer):
             'name': profile.name if profile else '',
             'avatar': avatar_url,
         }
+
 
 
 class ProjectSerializer(serializers.ModelSerializer):
