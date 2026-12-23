@@ -80,6 +80,11 @@ class ConversationListSerializer(serializers.ModelSerializer):
     my_invitation = serializers.SerializerMethodField()
     is_member = serializers.SerializerMethodField()
 
+    is_muted = serializers.SerializerMethodField()
+    is_creator = serializers.SerializerMethodField()
+    is_admin = serializers.SerializerMethodField()
+    admin_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = Conversation
         fields = [
@@ -88,6 +93,10 @@ class ConversationListSerializer(serializers.ModelSerializer):
             'title',
             'avatar_url',
             'creator',
+            'admin_ids',
+            'is_creator',
+            'is_admin',
+            'is_muted',
             'max_members',
             'member_count',
             'members',
@@ -102,6 +111,29 @@ class ConversationListSerializer(serializers.ModelSerializer):
             'updated_at',
             'created_at',
         ]
+
+    def get_is_muted(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return obj.muted_by.filter(id=request.user.id).exists()
+
+    def get_is_creator(self, obj):
+        request = self.context.get('request')
+        if not obj.is_group or not request or not request.user.is_authenticated:
+            return False
+        return obj.creator_id == request.user.id
+
+    def get_is_admin(self, obj):
+        request = self.context.get('request')
+        if not obj.is_group or not request or not request.user.is_authenticated:
+            return False
+        return obj.creator_id == request.user.id or obj.admins.filter(id=request.user.id).exists()
+
+    def get_admin_ids(self, obj):
+        if not obj.is_group:
+            return []
+        return list(obj.admins.values_list('id', flat=True))
 
     def get_avatar_url(self, obj):
         if obj.avatar:

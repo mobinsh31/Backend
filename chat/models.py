@@ -45,6 +45,20 @@ class Conversation(models.Model):
     )
     max_members = models.PositiveIntegerField(default=5000, verbose_name="Max Members")
 
+    admins = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name='admin_groups',
+        verbose_name="Group Admins",
+    )
+    muted_by = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name='muted_conversations',
+        verbose_name="Muted By Users",
+    )
+
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

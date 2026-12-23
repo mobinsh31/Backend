@@ -247,9 +247,11 @@ class TotalUnreadCountView(APIView):
             .exclude(sender=request.user)
             .exclude(deleted_by=request.user)
             .exclude(conversation__hidden_by=request.user)
+            .exclude(conversation__muted_by=request.user)
             .count()
         )
         return Response({"unread_count": unread_count}, status=status.HTTP_200_OK)
+
 
 
 class BlockUserView(APIView):
@@ -298,6 +300,10 @@ class GroupInviteView(APIView):
 
     def post(self, request, conversation_id):
         group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        is_allowed = group.creator_id == request.user.id or group.admins.filter(id=request.user.id).exists()
+        if not is_allowed:
+            return Response({"detail": "فقط مدیر یا ادمین‌های گروه می‌توانند عضو جدید دعوت کنند."}, status=status.HTTP_403_FORBIDDEN)
+
         serializer = InviteToGroupSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -305,7 +311,7 @@ class GroupInviteView(APIView):
         username = serializer.validated_data['username']
         invitee = User.objects.filter(username__iexact=username, is_active=True).first()
         if not invitee:
-            return Response({"detail": "کاربری با این یوزرنیم پیدا نشد."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "کاربری با این نام کاربری پیدا نشد."}, status=status.HTTP_404_NOT_FOUND)
 
         if group.participants.filter(id=invitee.id).exists():
             return Response({"detail": "این کاربر هم‌اکنون عضو گروه است."}, status=status.HTTP_400_BAD_REQUEST)
@@ -316,7 +322,6 @@ class GroupInviteView(APIView):
         if GroupInvitation.objects.filter(conversation=group, invitee=invitee, status='pending').exists():
             return Response({"detail": "برای این کاربر قبلاً دعوت‌نامه ارسال شده است."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # اگر قبلاً گروه را رد کرده یا مخفی کرده بود، از hidden_by خارج شود تا دوباره گروه را ببیند
         group.hidden_by.remove(invitee)
 
         inv = GroupInvitation.objects.create(
@@ -360,6 +365,66 @@ class GroupLeaveView(APIView):
 
     def post(self, request, conversation_id):
         group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        group.admins.remove(request.user)
         group.participants.remove(request.user)
         group.hidden_by.add(request.user)
-        return Response({"status": "left", "conversation_id": group.id}, status=status.HTTP_200_OK)   
+        return Response({"status": "left", "conversation_id": group.id}, status=status.HTTP_200_OK)
+
+class ConversationMuteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, conversation_id):
+        conv = get_object_or_404(Conversation, id=conversation_id, participants=request.user)
+        conv.muted_by.add(request.user)
+        return Response({"status": "muted", "is_muted": True}, status=status.HTTP_200_OK)
+
+    def delete(self, request, conversation_id):
+        conv = get_object_or_404(Conversation, id=conversation_id, participants=request.user)
+        conv.muted_by.remove(request.user)
+        return Response({"status": "unmuted", "is_muted": False}, status=status.HTTP_200_OK)
+
+
+class GroupRemoveMemberView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, conversation_id, user_id):
+        group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        is_allowed = group.creator_id == request.user.id or group.admins.filter(id=request.user.id).exists()
+        if not is_allowed:
+            return Response({"detail": "فقط مدیر یا ادمین‌های گروه می‌توانند عضو حذف کنند."}, status=status.HTTP_403_FORBIDDEN)
+
+        if user_id == group.creator_id:
+            return Response({"detail": "مدیر گروه را نمی‌توان حذف کرد."}, status=status.HTTP_403_FORBIDDEN)
+
+        target = get_object_or_404(User, id=user_id)
+        if not group.participants.filter(id=target.id).exists():
+            return Response({"detail": "این کاربر عضو گروه نیست."}, status=status.HTTP_404_NOT_FOUND)
+
+        group.admins.remove(target)
+        group.participants.remove(target)
+        group.hidden_by.add(target)
+        return Response({"status": "removed", "user_id": target.id}, status=status.HTTP_200_OK)
+
+
+class GroupToggleAdminView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, conversation_id, user_id):
+        group = get_object_or_404(Conversation, id=conversation_id, is_group=True, participants=request.user)
+        if group.creator_id != request.user.id:
+            return Response({"detail": "فقط مدیر گروه می‌تواند ادمین‌ها را مدیریت کند."}, status=status.HTTP_403_FORBIDDEN)
+
+        if user_id == group.creator_id:
+            return Response({"detail": "سازنده گروه همواره مدیر گروه است."}, status=status.HTTP_400_BAD_REQUEST)
+
+        target = get_object_or_404(User, id=user_id)
+        if not group.participants.filter(id=target.id).exists():
+            return Response({"detail": "این کاربر عضو گروه نیست."}, status=status.HTTP_404_NOT_FOUND)
+
+        action = request.data.get("action")  # 'promote' or 'demote'
+        if action == "demote":
+            group.admins.remove(target)
+            return Response({"status": "demoted", "is_admin": False}, status=status.HTTP_200_OK)
+        else:
+            group.admins.add(target)
+            return Response({"status": "promoted", "is_admin": True}, status=status.HTTP_200_OK)

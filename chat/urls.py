@@ -13,4 +13,8 @@ urlpatterns = [
     path("groups/<int:conversation_id>/invite/", views.GroupInviteView.as_view(), name="chat-group-invite"),
     path("groups/<int:conversation_id>/leave/", views.GroupLeaveView.as_view(), name="chat-group-leave"),
     path("groups/invitations/<int:invitation_id>/respond/", views.GroupInvitationRespondView.as_view(), name="chat-group-invitation-respond"),
+    path("conversations/<int:conversation_id>/mute/", views.ConversationMuteView.as_view(), name="chat-conversation-mute"),
+    path("groups/<int:conversation_id>/members/<int:user_id>/remove/", views.GroupRemoveMemberView.as_view(), name="chat-group-remove-member"),
+    path("groups/<int:conversation_id>/members/<int:user_id>/admin/", views.GroupToggleAdminView.as_view(), name="chat-group-toggle-admin"),
+
 ]
